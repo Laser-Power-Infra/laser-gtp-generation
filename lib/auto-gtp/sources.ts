@@ -5,8 +5,9 @@ import { splitNameCode } from "./parse-item";
 // Every source here is read-only (spec v1.1 §9).
 
 const SMARTSHEET = "https://api.smartsheet.com/2.0";
-// Item lists, newest first: ERP 11, ERP 10, the second ERP 10 sheet, ERP 9.
-const ITEM_SHEET_IDS = ["5887687107235716", "7785205806092164", "2033506099089284", "1388756490735492"];
+// Laser's item lists are named "SALES ENQUIRY ITEM LIST ERP <n>" (ERP 2 to ERP 11 so far, two sheets for ERP 10).
+// The name must start like this: "UIC SALES ENQUIRY ITEM LIST ERP" and "DELETED SALES ENQ ITEM LIST" are other things.
+const ITEM_SHEET_NAME = /^SALES ENQUIRY ITEM LIST ERP\b\s*(\d*)/i;
 
 const SHEETS = {
   specMaster: { id: "1lxHsPTGTHm4Qq6RpcnmkB-Lm2udZgOTO_PaDEDOJPv4", tab: "Specification Master", keyCol: "C", headerRow: 1 },
@@ -43,9 +44,12 @@ type SheetCell = { columnId: number; value?: unknown; displayValue?: string };
  */
 async function docketRows(sheetId: string, docket: string, wanted: string[]): Promise<DocketRow[]> {
   const found = await smartsheet(`/search/sheets/${sheetId}?query=${encodeURIComponent(`"${docket.trim()}"`)}`);
-  const rowIds = [...new Set(
-    (found.results as { objectType: string; objectId: number }[] ?? []).filter((r) => r.objectType === "row").map((r) => r.objectId)
-  )].slice(0, 200);
+  const rowIds = (found.results as { objectType: string; objectId: number }[] ?? []).filter((r) => r.objectType === "row").map((r) => r.objectId);
+  return rowsById(sheetId, rowIds, docket, wanted);
+}
+
+async function rowsById(sheetId: string | number, ids: number[], docket: string, wanted: string[]): Promise<DocketRow[]> {
+  const rowIds = [...new Set(ids)].slice(0, 200);
   if (rowIds.length === 0) return [];
 
   const sheet = await smartsheet(`/sheets/${sheetId}?rowIds=${rowIds.join(",")}`);
@@ -96,9 +100,20 @@ const ITEM_COLUMNS = [
   "REMARKSOFPROPOSER", "COMMENTOFMDSIR", "DUPLICATEITEM", "QTY", "UNIT",
 ];
 
-/** The docket's items from the first ERP item list that has the docket. */
+/** The docket's items from the newest ERP item list that has the docket. */
 export async function fetchItems(docket: string): Promise<ErpItem[]> {
-  const perSheet = await Promise.all(ITEM_SHEET_IDS.map((sheetId) => docketRows(sheetId, docket, ITEM_COLUMNS)));
+  // One search over every sheet the token can see, then only the item lists are kept.
+  const found = await smartsheet(`/search?query=${encodeURIComponent(`"${docket.trim()}"`)}`);
+  const bySheet = new Map<number, { erp: number; rowIds: number[] }>();
+  for (const r of (found.results ?? []) as { objectType: string; objectId: number; parentObjectId: number; parentObjectName?: string }[]) {
+    const name = r.objectType === "row" ? ITEM_SHEET_NAME.exec(r.parentObjectName ?? "") : null;
+    if (!name) continue;
+    const sheet = bySheet.get(r.parentObjectId) ?? { erp: Number(name[1]) || 0, rowIds: [] };
+    sheet.rowIds.push(r.objectId);
+    bySheet.set(r.parentObjectId, sheet);
+  }
+  const newestFirst = [...bySheet.entries()].sort((a, b) => b[1].erp - a[1].erp);
+  const perSheet = await Promise.all(newestFirst.map(([sheetId, sheet]) => rowsById(sheetId, sheet.rowIds, docket, ITEM_COLUMNS)));
   for (const rows of perSheet) {
     if (rows.length === 0) continue;
     return rows.map((row) => {

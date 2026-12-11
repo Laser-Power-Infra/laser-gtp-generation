@@ -133,7 +133,7 @@ export async function buildDraft(
     fetchSfgBoms(),
   ]);
   notes.push(...office.notes);
-  if (allItems.length === 0) throw new Error("This docket has no rows in the ERP item lists (ERP 11, 10, 9)");
+  if (allItems.length === 0) throw new Error("This docket has no rows in the ERP item lists");
   const erpItems = allItems.filter((i) => !i.skipped);
   const skipped = allItems.filter((i) => i.skipped).map((i) => ({ name: i.partyItemName, reason: i.skipped! }));
   if (erpItems.length === 0) throw new Error(`None of the ${allItems.length} item rows has an ERP item proposed yet`);
