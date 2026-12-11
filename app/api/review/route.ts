@@ -32,6 +32,7 @@ async function sendMail(mail: {
   }
 
   const form = new FormData();
+  form.append("type", "gtp");
   form.append("to", mail.to);
   form.append("cc", mail.cc);
   form.append("subject", mail.subject);
@@ -42,7 +43,7 @@ async function sendMail(mail: {
   try {
     res = await fetch(url, {
       method: "POST",
-      headers: { "x-gtp-key": key },
+      headers: { "x-api-key": key },
       body: form,
       signal: AbortSignal.timeout(90_000),
     });
@@ -58,7 +59,8 @@ async function sendMail(mail: {
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => ({}));
-  const { recordId, action, orientation } = body as {
+  const { recordId, action, orientation, source } = body as {
+    source?: "excel" | "auto";
     recordId?: string;
     action?: "review" | "approve" | "client";
     orientation?: "portrait" | "landscape";
@@ -128,7 +130,9 @@ export async function POST(request: Request) {
       const result = await generateGtpForRecord(
         recordId,
         "pdf",
-        orientation === "landscape" ? "landscape" : "portrait"
+        orientation === "landscape" ? "landscape" : "portrait",
+        // The internal draft is never mailed.
+        source === "auto" ? "auto" : "excel"
       );
       if (!result.ok) return fail(result.error, result.status);
 

@@ -4,7 +4,7 @@ import { fetchAllRecords, SmartsheetRecord } from "@/lib/smartsheet";
 
 /** Every docket with its files and the latest step of its review flow. */
 async function allRecords() {
-  const [records, steps] = await Promise.all([
+  const [records, steps, runs, drafts] = await Promise.all([
     prisma.docketRecord.findMany({
       orderBy: { docketNumber: "asc" },
       include: { attachments: { select: { id: true, name: true, url: true } } },
@@ -17,9 +17,22 @@ async function allRecords() {
         select: { recordId: true, stage: true, version: true, sentTo: true, createdAt: true },
       })
       .catch(() => []),
+    // Summary only: the draft and the tender page text stay in the table. Same fail-safe as above.
+    prisma.autoGtpRun
+      .findMany({
+        orderBy: { createdAt: "desc" },
+        distinct: ["recordId"],
+        select: { recordId: true, status: true, step: true, message: true, counts: true, createdAt: true },
+      })
+      .catch(() => []),
+    prisma.autoGtpRun
+      .findMany({ where: { status: "done" }, distinct: ["recordId"], select: { recordId: true } })
+      .catch(() => []),
   ]);
+  const hasDraft = new Set(drafts.map((d) => d.recordId));
+  const latestRun = new Map(runs.map(({ recordId, ...run }) => [recordId, { ...run, hasDraft: hasDraft.has(recordId) }]));
   const latest = new Map(steps.map(({ recordId, ...step }) => [recordId, step]));
-  return records.map((r) => ({ ...r, review: latest.get(r.id) ?? null }));
+  return records.map((r) => ({ ...r, review: latest.get(r.id) ?? null, autoGtp: latestRun.get(r.id) ?? null }));
 }
 
 export async function GET() {

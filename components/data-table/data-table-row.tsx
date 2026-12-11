@@ -4,16 +4,18 @@ import React, { useState, useCallback, useRef } from "react";
 import { ChevronRight, ChevronDown, Edit2, FileText, Upload, Plus, FileSpreadsheet, Trash2 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
 import { toggleRowExpand } from "@/store/slices/uiSlice";
-import { updateRecordField, setRecordOrientation, deleteRecordFile, selectRecordOrientation } from "@/store/slices/dataSlice";
+import { updateRecordField, setRecordOrientation, setGenerationVersion, deleteRecordFile, selectRecordOrientation, setRecordSource, selectRecordSource, gtpSources } from "@/store/slices/dataSlice";
 import { COLUMNS } from "./data-table-container";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { apiFetch, apiError } from "@/lib/api-fetch";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import type { DocketRecord, ChildItem } from "@/types";
 import TitleBlockDialog from "@/components/dialogs/title-block-dialog";
 import { ReviewCell } from "./review-cell";
+import { AutoGtpCell } from "./auto-gtp-cell";
 
 interface RowProps {
   record: DocketRecord & { childItems: ChildItem[] };
@@ -52,12 +54,12 @@ function EditableCell({ record, field }: { record: DocketRecord; field: string }
     e.stopPropagation();
     setGenerating(true);
     try {
-      const res = await fetch("/api/generate", {
+      const res = await apiFetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ recordId: record.id, orientation }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await apiError(res));
       const version = res.headers.get("X-Generation-Version") || "1";
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -66,7 +68,7 @@ function EditableCell({ record, field }: { record: DocketRecord; field: string }
       a.download = `${record.docketNumber}_v${version}.docx`;
       a.click();
       URL.revokeObjectURL(url);
-      dispatch(updateRecordField({ id: record.id, field: "generationVersion", value: Number(version) }));
+      dispatch(setGenerationVersion({ id: record.id, version: Number(version) }));
       toast.success(`GTP document v${version} generated`);
     } catch (err) {
       toast.error("Generation failed", { description: err instanceof Error ? err.message : undefined });
@@ -145,18 +147,19 @@ function ReadonlyCell({ record, field }: { record: DocketRecord; field: string }
   const orientation = useAppSelector(selectRecordOrientation(record.id));
   const [generating, setGenerating] = useState(false);
   const [format, setFormat] = useState<"docx" | "pdf">("docx");
+  const sources = gtpSources(record, useAppSelector(selectRecordSource(record.id)));
   const value = String((record as unknown as Record<string, unknown>)[field] ?? "");
 
   const handleGenerate = async (e: React.MouseEvent) => {
     e.stopPropagation();
     setGenerating(true);
     try {
-      const res = await fetch("/api/generate", {
+      const res = await apiFetch("/api/generate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recordId: record.id, orientation, format }),
+        body: JSON.stringify({ recordId: record.id, orientation, format, source: sources.source }),
       });
-      if (!res.ok) throw new Error(await res.text());
+      if (!res.ok) throw new Error(await apiError(res));
       const version = res.headers.get("X-Generation-Version") || "1";
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -165,7 +168,7 @@ function ReadonlyCell({ record, field }: { record: DocketRecord; field: string }
       a.download = `${record.docketNumber}_v${version}.${format}`;
       a.click();
       URL.revokeObjectURL(url);
-      dispatch(updateRecordField({ id: record.id, field: "generationVersion", value: Number(version) }));
+      dispatch(setGenerationVersion({ id: record.id, version: Number(version) }));
       toast.success(`GTP ${format.toUpperCase()} v${version} generated`);
     } catch (err) {
       toast.error("Generation failed", { description: err instanceof Error ? err.message : undefined });
@@ -177,7 +180,7 @@ function ReadonlyCell({ record, field }: { record: DocketRecord; field: string }
   if (field === "docxStatus") {
     const ver = record.generationVersion;
     return (
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1.5 flex-wrap">
         <Select value={format} onValueChange={(value) => setFormat(value as "docx" | "pdf")}>
           <SelectTrigger size="sm" aria-label="Select output format" className="text-xs w-[74px]">
             <SelectValue />
@@ -187,9 +190,22 @@ function ReadonlyCell({ record, field }: { record: DocketRecord; field: string }
             <SelectItem value="pdf">PDF</SelectItem>
           </SelectContent>
         </Select>
+        {/* A docket with both Excel files and an auto draft: the user says which one the document is built from. */}
+        {sources.excel && sources.auto && (
+          <Select value={sources.source} onValueChange={(value) => dispatch(setRecordSource({ id: record.id, source: value as "excel" | "auto" }))}>
+            <SelectTrigger size="sm" aria-label="Select GTP source" className="text-xs w-[72px] capitalize">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="excel">Excel</SelectItem>
+              <SelectItem value="auto">Auto</SelectItem>
+            </SelectContent>
+          </Select>
+        )}
         <button
           onClick={handleGenerate}
-          disabled={generating || record.excelFiles.length === 0}
+          disabled={generating || (!sources.excel && !sources.auto)}
+          title={sources.source === "auto" ? "Built from the AUTO GTP draft" : "Built from the uploaded Excel files"}
           className="inline-flex items-center gap-1.5 text-xs font-semibold px-2 py-1 rounded-lg border transition-all duration-200 bg-[#00875a] hover:bg-[#006644] text-white border-transparent shadow-xs cursor-pointer disabled:bg-muted disabled:text-muted-foreground disabled:cursor-not-allowed disabled:border-border"
         >
           {generating ? "Generating..." : "Generate"}
@@ -216,11 +232,8 @@ function ReadonlyCell({ record, field }: { record: DocketRecord; field: string }
 
       const toastId = toast.loading(`Uploading ${selectedFiles.length} file(s)...`);
       try {
-        const res = await fetch("/api/upload", { method: "POST", body: formData });
-        if (!res.ok) {
-          const err = await res.text();
-          throw new Error(err);
-        }
+        const res = await apiFetch("/api/upload", { method: "POST", body: formData });
+        if (!res.ok) throw new Error(await apiError(res));
         const data = await res.json();
         const newFiles = data.attachments.map((a: { id: string; name: string; url: string }) => ({ id: a.id, name: a.name, url: a.url }));
         dispatch(updateRecordField({ id: record.id, field: "excelFiles", value: [...files, ...newFiles] }));
@@ -389,6 +402,8 @@ export function DataTableRow({ record }: RowProps) {
             {idx === 0 && !hasChildren && <span className="inline-block w-[22px]" />}
             {col.key === "orientation"
               ? <OrientationCell record={record} />
+              : col.key === "autoGtp"
+                ? <AutoGtpCell record={record} />
               : col.key === "showTitleBlock"
                 ? <TitleBlockCell record={record} />
                 : col.key === "review"

@@ -42,7 +42,7 @@ export interface SmartsheetRecord {
   enquiryTenderNo: string;
 }
 
-async function fetchWithRetry(
+export async function fetchWithRetry(
   url: string,
   init: RequestInit,
   maxRetries = 3

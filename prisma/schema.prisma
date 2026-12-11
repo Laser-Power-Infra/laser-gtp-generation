@@ -23,6 +23,7 @@ model DocketRecord {
   updatedAt       DateTime @updatedAt
   attachments     Attachment[]
   mails           GtpMail[]
+  autoGtpRuns     AutoGtpRun[]
 
   @@index([utility])
   @@index([partyName])
@@ -67,6 +68,24 @@ model GtpMail {
   createdAt DateTime @default(now())
 
   record    DocketRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
+
+  @@index([recordId, createdAt])
+}
+// One row per click on AUTO GTP. The latest finished row of a record is its draft.
+model AutoGtpRun {
+  id         String    @id @default(cuid())
+  recordId   String
+  status     String    @default("running") // "running" | "done" | "failed"
+  step       String?   // progress line shown in the table while running
+  message    String?   // why it failed
+  counts     Json?     // { items, values, filled, flagged, missing, skipped }
+  result     Json?     // { items, skipped, files, notes }
+  pages      Json?     // stored page text of the tender files the AI read
+  startedBy  String?
+  createdAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  record     DocketRecord @relation(fields: [recordId], references: [id], onDelete: Cascade)
 
   @@index([recordId, createdAt])
 }

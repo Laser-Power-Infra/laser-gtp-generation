@@ -77,7 +77,7 @@ function ValueFilterList({ columnKey, selected }: { columnKey: string; selected:
         {shown.map((option) => (
           <label key={option} className="flex items-center gap-2 px-1 py-1 rounded cursor-pointer hover:bg-muted">
             <Checkbox checked={selected.includes(option)} onCheckedChange={() => toggle(option)} />
-            <span className={`truncate ${option === "" ? "italic text-muted-foreground" : ""}`} title={option}>
+            <span className={`truncate ${option === "" ? "italic text-muted-foreground pr-1" : ""}`} title={option}>
               {option === "" ? "(Blank)" : option}
             </span>
           </label>
@@ -142,7 +142,7 @@ export function DataTableHeader({ sortField, sortDirection, onSort, columnWidths
             <th
               key={idx}
               aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : undefined}
-              className="relative py-2.5 px-3 sticky top-0 z-30 bg-muted/90 text-[10px] font-bold tracking-wider text-muted-foreground uppercase border-r border-b border-border align-top"
+              className="relative py-2.5 px-2 sticky top-0 z-30 bg-muted/90 text-[10px] font-bold tracking-wider text-muted-foreground uppercase border-r border-b border-border align-top"
               style={width ? { width } : undefined}
             >
               <div className="flex items-start justify-between gap-1">
@@ -150,7 +150,7 @@ export function DataTableHeader({ sortField, sortDirection, onSort, columnWidths
                   <button
                     onClick={() => onSort(col.key)}
                     title={`Sort by ${col.label}`}
-                    className="flex items-center gap-1 text-left uppercase font-bold tracking-wider cursor-pointer select-none hover:text-accent-foreground"
+                    className="flex items-center gap-1 min-w-0 [overflow-wrap:anywhere] text-left uppercase font-bold tracking-wider cursor-pointer select-none hover:text-accent-foreground"
                   >
                     {col.label}
                     {sorted === "asc" ? (

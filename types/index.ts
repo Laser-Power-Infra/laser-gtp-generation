@@ -15,6 +15,20 @@ export interface ReviewStep {
   createdAt: string;
 }
 
+/** Latest AUTO GTP run of a docket: progress while running, value counts once done. */
+export interface AutoGtpSummary {
+  status: "running" | "done" | "failed";
+  step: string | null;
+  message: string | null;
+  counts: { items: number; values: number; filled: number; flagged: number; missing: number; skipped: number } | null;
+  createdAt: string;
+  /** A finished draft exists, even while a newer run is in progress or has failed. */
+  hasDraft?: boolean;
+}
+
+/** What the GTP document is built from: the uploaded Excel files or the AUTO GTP draft. */
+export type GtpSource = "excel" | "auto";
+
 export interface DocketRecord {
   id: string;
   docketNumber: string;
@@ -33,6 +47,7 @@ export interface DocketRecord {
   docxProgress?: number;
   childItems?: ChildItem[];
   review?: ReviewStep | null;
+  autoGtp?: AutoGtpSummary | null;
 }
 
 export type SortDirection = "asc" | "desc" | null;

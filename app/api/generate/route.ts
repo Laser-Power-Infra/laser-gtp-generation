@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { generateGtpForRecord } from "@/lib/generate-for-record";
+import { generateGtpForRecord, type GtpSource } from "@/lib/generate-for-record";
+
+const SOURCES: GtpSource[] = ["excel", "auto", "auto-draft"];
 
 const CONTENT_TYPES = {
   pdf: "application/pdf",
@@ -8,7 +10,8 @@ const CONTENT_TYPES = {
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => ({}));
-  const { recordId, orientation, format } = body as {
+  const { recordId, orientation, format, source } = body as {
+    source?: GtpSource;
     recordId?: string;
     orientation?: "portrait" | "landscape";
     format?: "docx" | "pdf";
@@ -22,7 +25,8 @@ export async function POST(request: Request) {
   const result = await generateGtpForRecord(
     recordId,
     outputFormat,
-    orientation === "landscape" ? "landscape" : "portrait"
+    orientation === "landscape" ? "landscape" : "portrait",
+    source && SOURCES.includes(source) ? source : "excel"
   );
   if (!result.ok) {
     return NextResponse.json({ error: result.error }, { status: result.status });

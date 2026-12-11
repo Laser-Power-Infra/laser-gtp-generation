@@ -3,7 +3,7 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { useAppSelector, useAppDispatch } from "@/store/hooks";
 import {
-  selectAllDenormalized, selectRecordsLoading, selectRecordsLoaded,
+  selectAllDenormalized, selectRecordsLoading, selectRecordsLoaded, selectRecordsLoadError,
   selectRecordOrientations, fetchRecords,
 } from "@/store/slices/dataSlice";
 import { selectFilters } from "@/store/selectors/filterSelectors";
@@ -13,27 +13,29 @@ import { DataTableRow } from "./data-table-row";
 import { STAGE_LABEL } from "./review-cell";
 import { DataTablePagination } from "./data-table-pagination";
 import { DataTableToolbar } from "./data-table-toolbar";
-import { SearchX, Loader2 } from "lucide-react";
+import { SearchX, Loader2, TriangleAlert } from "lucide-react";
 
 export const COLUMNS: Array<{
   key: string; label: string; filterType: "text" | null; sortable: boolean; width?: number;
 }> = [
-  { key: "docketNumber", label: "Docket Number", filterType: "text" as const, sortable: true, width: 190 },
-  { key: "utility", label: "Utility", filterType: null, sortable: true, width: 170 },
-  { key: "partyName", label: "Party Name", filterType: "text" as const, sortable: true, width: 170 },
-  { key: "projectRefNo", label: "Project Ref No", filterType: "text" as const, sortable: true, width: 130 },
+  { key: "docketNumber", label: "Docket Number", filterType: "text" as const, sortable: true, width: 165 },
+  { key: "utility", label: "Utility", filterType: null, sortable: true, width: 120 },
+  { key: "partyName", label: "Party Name", filterType: "text" as const, sortable: true, width: 145 },
+  { key: "projectRefNo", label: "Project Ref No", filterType: "text" as const, sortable: true, width: 115 },
   { key: "enquiryTenderNo", label: "Enquiry/Tender No", filterType: "text" as const, sortable: true, width: 140 },
-  { key: "loiNo", label: "Reference No/LOI No/PO No", filterType: "text" as const, sortable: true, width: 150 },
-  { key: "project", label: "Project", filterType: "text" as const, sortable: true, width: 140 },
-  { key: "excelFiles", label: "Excel Files", filterType: null, sortable: true, width: 180 },
-  { key: "orientation", label: "Orientation", filterType: null, sortable: true, width: 125 },
-  { key: "showTitleBlock", label: "Title Block", filterType: null, sortable: true, width: 125 },
+  { key: "loiNo", label: "Reference No/LOI No/PO No", filterType: "text" as const, sortable: true, width: 130 },
+  { key: "project", label: "Project", filterType: "text" as const, sortable: true, width: 120 },
+  { key: "excelFiles", label: "Excel Files", filterType: null, sortable: true, width: 150 },
+  { key: "autoGtp", label: "AUTO GTP", filterType: null, sortable: true, width: 160 },
+  { key: "orientation", label: "Orientation", filterType: null, sortable: true, width: 135 },
+  { key: "showTitleBlock", label: "Title Block", filterType: null, sortable: true, width: 115 },
   // Wide enough for the format picker, "Generating..." and the version label.
-  { key: "docxStatus", label: "Generate GTP", filterType: null, sortable: true, width: 240 },
-  { key: "review", label: "Review", filterType: null, sortable: true, width: 180 },
+  { key: "docxStatus", label: "Generate GTP", filterType: null, sortable: true, width: 225 },
+  { key: "review", label: "Review", filterType: null, sortable: true, width: 165 },
 ];
 
 // Below this the table scrolls sideways instead of squeezing the columns.
+// The defaults add up to 1885px so the whole table fits a 1920px screen without scrolling.
 const TABLE_MIN_WIDTH = COLUMNS.reduce((sum, col) => sum + (col.width ?? 120), 0);
 
 export const CHILD_COLUMNS = [
@@ -45,6 +47,7 @@ export const CHILD_COLUMNS = [
 
 const TEXT_FILTERS = ["docketNumber", "partyName", "projectRefNo", "enquiryTenderNo", "loiNo", "project"] as const;
 const TITLE_BLOCK_LABEL = { standard: "Standard", custom: "Custom", none: "None" } as const;
+const AUTO_LABEL = { none: "Not run", running: "Running", done: "Draft ready", failed: "Failed" } as const;
 const REVIEW_ORDER = ["review", "approved", "client"];
 
 type Orientations = Record<string, "portrait" | "landscape">;
@@ -53,6 +56,7 @@ type Orientations = Record<string, "portrait" | "landscape">;
 export function columnValue(record: DocketRecord, key: string, orientations: Orientations): string {
   switch (key) {
     case "excelFiles": return record.excelFiles.length > 0 ? "Has files" : "No files";
+    case "autoGtp": return AUTO_LABEL[record.autoGtp?.status ?? "none"];
     case "orientation": return orientations[record.id] === "landscape" ? "Landscape" : "Portrait";
     case "showTitleBlock": return TITLE_BLOCK_LABEL[record.titleBlockMode ?? "standard"];
     case "docxStatus": return record.generationVersion > 0 ? "Generated" : "Not generated";
@@ -102,6 +106,7 @@ export function DataTableContainer() {
   const allRecords = useAppSelector(selectAllDenormalized);
   const loading = useAppSelector(selectRecordsLoading);
   const loaded = useAppSelector(selectRecordsLoaded);
+  const loadError = useAppSelector(selectRecordsLoadError);
   const filters = useAppSelector(selectFilters);
   const orientations = useAppSelector(selectRecordOrientations);
   const currentPage = useAppSelector((s) => s.pagination.currentPage);
@@ -171,6 +176,22 @@ export function DataTableContainer() {
                   <div className="flex items-center justify-center gap-2 text-muted-foreground">
                     <Loader2 className="w-5 h-5 animate-spin" />
                     <span className="text-sm">Loading records...</span>
+                  </div>
+                </td>
+              </tr>
+            ) : loadError ? (
+              <tr>
+                <td colSpan={COLUMNS.length} className="text-center py-20">
+                  <div role="alert" className="flex flex-col items-center gap-2">
+                    <TriangleAlert className="w-8 h-8 text-destructive" />
+                    <p className="text-sm font-semibold text-foreground">Could not load the dockets</p>
+                    <p className="text-sm text-muted-foreground">{loadError}</p>
+                    <button
+                      onClick={() => dispatch(fetchRecords())}
+                      className="mt-1 text-xs font-semibold px-3 py-1.5 rounded-lg border border-border bg-background hover:bg-muted cursor-pointer"
+                    >
+                      Try again
+                    </button>
                   </div>
                 </td>
               </tr>

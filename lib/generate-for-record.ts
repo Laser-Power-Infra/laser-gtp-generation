@@ -3,6 +3,8 @@ import { parseWorkbooksToGTPTables } from "@/lib/excel-to-gtp";
 import { splitGtpTablesBySize } from "@/lib/split-gtp-tables";
 import { generateGTPDocx } from "@/lib/generate-gtp-docx";
 import { generateGtpPdf } from "@/lib/generate-gtp-pdf";
+import { toTables, type GtpItem } from "@/lib/auto-gtp/draft";
+import type { GTPTable } from "@/types/gtp-types";
 import fs from "fs";
 import path from "path";
 import os from "os";
@@ -16,11 +18,18 @@ function extractFileId(driveUrl: string): string | null {
   return m ? m[1] : null;
 }
 
-/** Builds the GTP document of a docket from its uploaded workbooks and takes the next version number. */
+/**
+ * "excel": the uploaded workbooks. "auto": the client copy of the latest AUTO GTP draft.
+ * "auto-draft": the internal draft with sources and flags; it takes no version number.
+ */
+export type GtpSource = "excel" | "auto" | "auto-draft";
+
+/** Builds the GTP document of a docket and takes the next version number. */
 export async function generateGtpForRecord(
   recordId: string,
   outputFormat: "docx" | "pdf",
-  pageOrientation: "portrait" | "landscape"
+  pageOrientation: "portrait" | "landscape",
+  source: GtpSource = "excel"
 ): Promise<GenerateResult> {
   const record = await prisma.docketRecord.findUnique({
     where: { id: recordId },
@@ -29,9 +38,25 @@ export async function generateGtpForRecord(
   });
 
   if (!record) return { ok: false, status: 404, error: "Record not found" };
-  if (record.attachments.length === 0) {
+  if (source === "excel" && record.attachments.length === 0) {
     return { ok: false, status: 400, error: "No Excel files uploaded for this record" };
   }
+
+  // Only the auto sources touch the run table, so Excel generation works before its migration.
+  let autoTables: GTPTable[] | null = null;
+  if (source !== "excel") {
+    const run = await prisma.autoGtpRun.findFirst({
+      where: { recordId, status: "done" },
+      orderBy: { createdAt: "desc" },
+      select: { result: true },
+    });
+    const items = (run?.result as { items?: GtpItem[] } | null)?.items;
+    if (!items?.length) {
+      return { ok: false, status: 400, error: "No AUTO GTP draft for this record. Run AUTO GTP first." };
+    }
+    autoTables = toTables(items, source === "auto" ? "client" : "internal");
+  }
+  const isDraft = source === "auto-draft";
 
   const titleBlockMode =
     record.titleBlockMode === "custom" || record.titleBlockMode === "none"
@@ -50,7 +75,7 @@ export async function generateGtpForRecord(
     const filePaths: string[] = [];
     const failed: string[] = [];
 
-    for (const [i, attachment] of record.attachments.entries()) {
+    for (const [i, attachment] of (autoTables ? [] : record.attachments).entries()) {
       const fileId = extractFileId(attachment.url);
       const res = fileId
         ? await fetch(`https://drive.google.com/uc?export=download&id=${fileId}&confirm=t`)
@@ -76,7 +101,7 @@ export async function generateGtpForRecord(
       return { ok: false, status: 502, error: `Could not download from Drive: ${failed.join(", ")}` };
     }
 
-    const tables = splitGtpTablesBySize(await parseWorkbooksToGTPTables(filePaths));
+    const tables = splitGtpTablesBySize(autoTables ?? (await parseWorkbooksToGTPTables(filePaths)));
 
     const data = {
       owner: record.utility || "",
@@ -87,7 +112,8 @@ export async function generateGtpForRecord(
     };
     const options = {
       outputPath: path.join(tmpDir, `output.${outputFormat}`),
-      orientation: pageOrientation,
+      // Seven columns do not fit a portrait page.
+      orientation: isDraft ? "landscape" : pageOrientation,
       titleBlockMode,
       titleBlockCustomRows,
     } as const;
@@ -97,17 +123,21 @@ export async function generateGtpForRecord(
         ? await generateGtpPdf(data, options)
         : await generateGTPDocx(data, options);
 
-    // Only a successful generation consumes a version number.
-    await prisma.docketRecord.update({
-      where: { id: recordId },
-      data: { generationVersion: version },
-    });
+    // Only a successful generation consumes a version number; the internal draft never does.
+    if (!isDraft) {
+      await prisma.docketRecord.update({
+        where: { id: recordId },
+        data: { generationVersion: version },
+      });
+    }
 
     return {
       ok: true,
       buffer,
-      version,
-      filename: `${record.docketNumber || "GTP"}_v${version}.${outputFormat}`,
+      version: isDraft ? version - 1 : version,
+      filename: isDraft
+        ? `${record.docketNumber || "GTP"}_AUTO_DRAFT.${outputFormat}`
+        : `${record.docketNumber || "GTP"}_v${version}.${outputFormat}`,
     };
   } catch (error) {
     console.error("[Generate] Failed:", error);

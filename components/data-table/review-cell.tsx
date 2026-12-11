@@ -2,8 +2,9 @@
 
 import React, { useState } from "react";
 import { toast } from "sonner";
+import { apiFetch } from "@/lib/api-fetch";
 import { useAppDispatch } from "@/store/hooks";
-import { setRecordReview } from "@/store/slices/dataSlice";
+import { setRecordReview, gtpSources } from "@/store/slices/dataSlice";
 import SendMailDialog from "@/components/dialogs/send-mail-dialog";
 import type { DocketRecord } from "@/types";
 
@@ -25,13 +26,14 @@ export function ReviewCell({ record }: { record: DocketRecord }) {
   const [dialog, setDialog] = useState<"review" | "client" | null>(null);
   const [approving, setApproving] = useState(false);
   const step = record.review;
-  const noFiles = record.excelFiles.length === 0;
+  const sources = gtpSources(record);
+  const noFiles = !sources.excel && !sources.auto;
 
   const approve = async () => {
     if (!step || !window.confirm(`Mark GTP v${step.version} of ${record.docketNumber} as approved for the client?`)) return;
     setApproving(true);
     try {
-      const res = await fetch("/api/review", {
+      const res = await apiFetch("/api/review", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ recordId: record.id, action: "approve" }),
@@ -49,7 +51,7 @@ export function ReviewCell({ record }: { record: DocketRecord }) {
 
   const sendForReview = (label: string, className: string) => (
     <button onClick={() => setDialog("review")} disabled={noFiles} className={className}
-      title={noFiles ? "Upload the Excel files first" : undefined}>
+      title={noFiles ? "Upload the Excel files or run AUTO GTP first" : undefined}>
       {label}
     </button>
   );

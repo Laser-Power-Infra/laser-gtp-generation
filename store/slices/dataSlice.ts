@@ -2,9 +2,10 @@ import {
   createSlice, createEntityAdapter, createAsyncThunk, createSelector,
   PayloadAction,
 } from "@reduxjs/toolkit";
-import type { DocketRecord, ChildItem, ReviewStep } from "@/types";
+import type { DocketRecord, ChildItem, ReviewStep, AutoGtpSummary, GtpSource } from "@/types";
 import { generateChildItems } from "@/lib/child-data";
 import { toast } from "sonner";
+import { apiFetch, apiError } from "@/lib/api-fetch";
 
 export const dataAdapter = createEntityAdapter<DocketRecord>({
   sortComparer: (a, b) => a.docketNumber.localeCompare(b.docketNumber),
@@ -12,20 +13,26 @@ export const dataAdapter = createEntityAdapter<DocketRecord>({
 
 type DataState = ReturnType<typeof dataAdapter.getInitialState> & {
   loading: boolean;
+  /** Why the list could not be loaded; shown in the table instead of "No records found". */
+  loadError: string | null;
   loaded: boolean;
   syncing: boolean;
   childItems: Record<string, ChildItem[]>;
   /** Session-only per-record docx page orientation. Not persisted. */
   recordOrientations: Record<string, "portrait" | "landscape">;
+  /** Source picked for a docket that has both Excel files and an AUTO GTP draft. */
+  recordSources: Record<string, GtpSource>;
 };
 
 const initialState: DataState = {
   ...dataAdapter.getInitialState(),
   loading: false,
+  loadError: null,
   loaded: false,
   syncing: false,
   childItems: {},
   recordOrientations: {},
+  recordSources: {},
 };
 
 function defaults(docketNumber: string): Partial<DocketRecord> {
@@ -60,6 +67,7 @@ interface DbRecord {
   updatedAt: string;
   attachments: { id: string; name: string; url: string }[];
   review?: ReviewStep | null;
+  autoGtp?: AutoGtpSummary | null;
 }
 
 function toDocketRecord(r: DbRecord, existing: DocketRecord | undefined): DocketRecord {
@@ -86,17 +94,14 @@ function toDocketRecord(r: DbRecord, existing: DocketRecord | undefined): Docket
     docxGeneratedAt: existing?.docxGeneratedAt,
     docxProgress: existing?.docxProgress,
     review: r.review ?? null,
+    autoGtp: r.autoGtp ?? null,
   };
 }
 
 export const fetchRecords = createAsyncThunk("data/fetchRecords", async () => {
   console.log("[Redux] fetchRecords thunk called");
-  const res = await fetch("/api/records");
-  if (!res.ok) {
-    const text = await res.text();
-    console.error("[Redux] fetchRecords failed:", res.status, text);
-    throw new Error("Failed to fetch records");
-  }
+  const res = await apiFetch("/api/records");
+  if (!res.ok) throw new Error(await apiError(res));
   const data = await res.json();
   console.log("[Redux] fetchRecords got", data.records?.length ?? 0, "records");
   return data.records as DbRecord[];
@@ -104,12 +109,8 @@ export const fetchRecords = createAsyncThunk("data/fetchRecords", async () => {
 
 export const syncSmartsheet = createAsyncThunk("data/syncSmartsheet", async (_, { getState }) => {
   console.log("[Redux] syncSmartsheet thunk called");
-  const res = await fetch("/api/records", { method: "POST" });
-  if (!res.ok) {
-    const text = await res.text();
-    console.error("[Redux] syncSmartsheet failed:", res.status, text);
-    throw new Error("Sync failed");
-  }
+  const res = await apiFetch("/api/records", { method: "POST" });
+  if (!res.ok) throw new Error(await apiError(res));
   const data = await res.json();
   console.log("[Redux] syncSmartsheet completed:", data.syncedCount, "synced,", data.records?.length ?? 0, "total records");
   if (data.warning) console.warn("[Redux] sync warning:", data.warning);
@@ -122,15 +123,12 @@ export const syncSmartsheet = createAsyncThunk("data/syncSmartsheet", async (_, 
 export const updateRecordField = createAsyncThunk(
   "data/updateRecordField",
   async ({ id, field, value }: { id: string; field: string; value: unknown }, { rejectWithValue }) => {
-    const res = await fetch("/api/records", {
+    const res = await apiFetch("/api/records", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id, field, value }),
     });
-    if (!res.ok) {
-      const text = await res.text();
-      return rejectWithValue(text);
-    }
+    if (!res.ok) return rejectWithValue(await apiError(res));
     return { id, field, value };
   }
 );
@@ -138,15 +136,12 @@ export const updateRecordField = createAsyncThunk(
 export const deleteRecordFile = createAsyncThunk(
   "data/deleteRecordFile",
   async ({ recordId, attachmentId }: { recordId: string; attachmentId: string }, { rejectWithValue }) => {
-    const res = await fetch("/api/upload", {
+    const res = await apiFetch("/api/upload", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ attachmentId }),
     });
-    if (!res.ok) {
-      const text = await res.text();
-      return rejectWithValue(text);
-    }
+    if (!res.ok) return rejectWithValue(await apiError(res));
     return { recordId, attachmentId };
   }
 );
@@ -164,6 +159,18 @@ const dataSlice = createSlice({
     ) {
       state.recordOrientations[action.payload.id] = action.payload.orientation;
     },
+    setRecordSource(state, action: PayloadAction<{ id: string; source: GtpSource }>) {
+      state.recordSources[action.payload.id] = action.payload.source;
+    },
+    setRecordAutoGtp(state, action: PayloadAction<{ id: string; autoGtp: AutoGtpSummary | null }>) {
+      const { id, autoGtp } = action.payload;
+      const hasDraft = autoGtp?.status === "done" || !!state.entities[id]?.autoGtp?.hasDraft;
+      dataAdapter.updateOne(state, { id, changes: { autoGtp: autoGtp && { ...autoGtp, hasDraft } } });
+    },
+    /** The server already saved the new version while generating; this only updates the row. */
+    setGenerationVersion(state, action: PayloadAction<{ id: string; version: number }>) {
+      dataAdapter.updateOne(state, { id: action.payload.id, changes: { generationVersion: action.payload.version } });
+    },
     setRecordReview(state, action: PayloadAction<{ id: string; review: ReviewStep }>) {
       const { id, review } = action.payload;
       const current = state.entities[id]?.generationVersion ?? 0;
@@ -176,7 +183,7 @@ const dataSlice = createSlice({
   },
   extraReducers: (builder) => {
     builder
-      .addCase(fetchRecords.pending, (state) => { console.log("[Redux] fetchRecords pending"); state.loading = true; })
+      .addCase(fetchRecords.pending, (state) => { console.log("[Redux] fetchRecords pending"); state.loading = true; state.loadError = null; })
       .addCase(fetchRecords.fulfilled, (state, action) => {
         console.log("[Redux] fetchRecords fulfilled —", action.payload.length, "records from API");
         const records: DocketRecord[] = action.payload.map((r) => toDocketRecord(r, undefined));
@@ -189,6 +196,7 @@ const dataSlice = createSlice({
       .addCase(fetchRecords.rejected, (state, action) => {
         console.error("[Redux] fetchRecords rejected:", action.error);
         state.loading = false;
+        state.loadError = action.error.message || "Unknown error";
       })
       .addCase(syncSmartsheet.pending, (state) => { console.log("[Redux] syncSmartsheet pending"); state.syncing = true; })
       .addCase(syncSmartsheet.fulfilled, (state, action) => {
@@ -205,6 +213,7 @@ const dataSlice = createSlice({
       .addCase(syncSmartsheet.rejected, (state, action) => {
         console.error("[Redux] syncSmartsheet rejected:", action.error);
         state.syncing = false;
+        toast.error("Sync failed", { description: action.error.message });
       })
       .addCase(updateRecordField.fulfilled, (state, action) => {
         const { id, field, value } = action.payload;
@@ -241,7 +250,7 @@ const dataSlice = createSlice({
   },
 });
 
-export const { setChildItems, setRecordOrientation, setRecordReview } = dataSlice.actions;
+export const { setChildItems, setRecordOrientation, setRecordReview, setGenerationVersion, setRecordSource, setRecordAutoGtp } = dataSlice.actions;
 
 import type { RootState } from "@/store";
 const dataSelectors = dataAdapter.getSelectors<RootState>((s) => s.data);
@@ -253,12 +262,21 @@ export const {
 } = dataSelectors;
 
 export const selectRecordsLoading = (state: RootState) => state.data.loading;
+export const selectRecordsLoadError = (state: RootState) => state.data.loadError;
 export const selectRecordsLoaded = (state: RootState) => state.data.loaded;
 export const selectRecordsSyncing = (state: RootState) => state.data.syncing;
 export const selectChildItems = (state: RootState) => state.data.childItems;
 export const selectChildrenByParentId = (parentId: string) =>
   (state: RootState) => state.data.childItems[parentId] || [];
 export const selectRecordOrientations = (state: RootState) => state.data.recordOrientations;
+/** Which sources a docket can be generated from, and the one in use: the pick if still possible, else Excel first. */
+export function gtpSources(record: DocketRecord, picked?: GtpSource): { excel: boolean; auto: boolean; source: GtpSource } {
+  const excel = record.excelFiles.length > 0;
+  const auto = !!record.autoGtp?.hasDraft;
+  const source = picked === "auto" && auto ? "auto" : picked === "excel" && excel ? "excel" : excel || !auto ? "excel" : "auto";
+  return { excel, auto, source };
+}
+export const selectRecordSource = (id: string) => (state: RootState) => state.data.recordSources[id];
 export const selectRecordOrientation = (id: string) =>
   (state: RootState) => state.data.recordOrientations[id] ?? "portrait";
 

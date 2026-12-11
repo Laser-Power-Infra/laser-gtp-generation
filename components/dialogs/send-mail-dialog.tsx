@@ -4,8 +4,9 @@ import React, { useState } from "react";
 import { X } from "lucide-react";
 import { useUser } from "@clerk/nextjs";
 import { toast } from "sonner";
+import { apiFetch } from "@/lib/api-fetch";
 import { useAppDispatch, useAppSelector } from "@/store/hooks";
-import { setRecordReview, selectRecordOrientation } from "@/store/slices/dataSlice";
+import { setRecordReview, selectRecordOrientation, selectRecordSource, gtpSources } from "@/store/slices/dataSlice";
 import type { DocketRecord } from "@/types";
 
 const REVIEWER_EMAIL = "puja.agarwal@laserpowerinfra.com";
@@ -23,6 +24,7 @@ const inputClass =
 export default function SendMailDialog({ kind, record, onClose }: SendMailDialogProps) {
   const dispatch = useAppDispatch();
   const orientation = useAppSelector(selectRecordOrientation(record.id));
+  const { source } = gtpSources(record, useAppSelector(selectRecordSource(record.id)));
   const { user } = useUser();
   const sender = user?.fullName || "Laser Power & Infra Limited";
   const isReview = kind === "review";
@@ -50,10 +52,10 @@ export default function SendMailDialog({ kind, record, onClose }: SendMailDialog
   const handleSend = async () => {
     setSending(true);
     try {
-      const res = await fetch("/api/review", {
+      const res = await apiFetch("/api/review", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recordId: record.id, action: kind, orientation, to, cc, subject, message }),
+        body: JSON.stringify({ recordId: record.id, action: kind, orientation, source, to, cc, subject, message }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.review) throw new Error(data?.error || `Request failed (${res.status})`);
