@@ -17,6 +17,22 @@ import TitleBlockDialog from "@/components/dialogs/title-block-dialog";
 import { ReviewCell } from "./review-cell";
 import { AutoGtpCell } from "./auto-gtp-cell";
 
+/** GTP files found on the docket's Smartsheet row at the last sync; each opens the file from Smartsheet. */
+function RealGtpCell({ files = [] }: { files: DocketRecord["realGtps"] }) {
+  if (files.length === 0) return <span className="text-xs text-muted-foreground">None</span>;
+  return (
+    <div className="flex flex-col gap-0.5 max-h-20 overflow-y-auto" onClick={(e) => e.stopPropagation()}
+      title="Files on this docket's Smartsheet row whose name says GTP. Some are the client's blank format, not a filled GTP.">
+      {files.map((f) => (
+        <a key={f.id} href={`/api/real-gtp?id=${f.id}`} target="_blank" rel="noreferrer" title={f.name}
+          className="text-xs text-[#0f62fe] hover:underline truncate">
+          {f.name}
+        </a>
+      ))}
+    </div>
+  );
+}
+
 interface RowProps {
   record: DocketRecord & { childItems: ChildItem[] };
 }
@@ -404,6 +420,8 @@ export function DataTableRow({ record }: RowProps) {
               ? <OrientationCell record={record} />
               : col.key === "autoGtp"
                 ? <AutoGtpCell record={record} />
+              : col.key === "realGtps"
+                ? <RealGtpCell files={record.realGtps} />
               : col.key === "showTitleBlock"
                 ? <TitleBlockCell record={record} />
                 : col.key === "review"

@@ -68,6 +68,7 @@ interface DbRecord {
   attachments: { id: string; name: string; url: string }[];
   review?: ReviewStep | null;
   autoGtp?: AutoGtpSummary | null;
+  realGtps?: { id: string; name: string }[];
 }
 
 function toDocketRecord(r: DbRecord, existing: DocketRecord | undefined): DocketRecord {
@@ -95,6 +96,7 @@ function toDocketRecord(r: DbRecord, existing: DocketRecord | undefined): Docket
     docxProgress: existing?.docxProgress,
     review: r.review ?? null,
     autoGtp: r.autoGtp ?? null,
+    realGtps: r.realGtps ?? [],
   };
 }
 
@@ -113,7 +115,7 @@ export const syncSmartsheet = createAsyncThunk("data/syncSmartsheet", async (_, 
   if (!res.ok) throw new Error(await apiError(res));
   const data = await res.json();
   console.log("[Redux] syncSmartsheet completed:", data.syncedCount, "synced,", data.records?.length ?? 0, "total records");
-  if (data.warning) console.warn("[Redux] sync warning:", data.warning);
+  if (data.warning) toast.warning(data.warning);
   return {
     records: data.records as DbRecord[],
     syncedCount: data.syncedCount as number,

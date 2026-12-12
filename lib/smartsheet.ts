@@ -35,6 +35,8 @@ const COLUMN_MAP: Record<string, string> = {
 };
 
 export interface SmartsheetRecord {
+  /** Smartsheet's id of the row; its attachments point at it. */
+  rowId: number;
   docketNumber: string;
   utility: string;
   partyName: string;
@@ -171,6 +173,7 @@ function rowToRecord(
   if (!record.docketNumber) return null;
 
   return {
+    rowId: row.id,
     docketNumber: String(record.docketNumber ?? ""),
     utility: String(record.utility ?? ""),
     partyName: String(record.partyName ?? ""),

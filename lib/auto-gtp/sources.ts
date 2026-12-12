@@ -342,3 +342,26 @@ export async function fetchOfficeFiles(docket: string): Promise<{ files: SourceF
   }
   return { files, notes };
 }
+
+// ---------- GTP files already attached in Smartsheet (for comparing by eye, never an AUTO GTP input) ----------
+
+const GTP_NAME = /gtp|guaranteed|technical.?particular/i;
+
+/** Every Sales Enquiry row attachment whose file name says GTP, with the row it hangs on. */
+export async function fetchGtpAttachments(): Promise<{ id: string; name: string; rowId: number }[]> {
+  const sheetId = process.env.SMARTSHEET_SHEET_ID;
+  if (!sheetId) throw new Error("SMARTSHEET_SHEET_ID is not set");
+  const first = await smartsheet(`/sheets/${sheetId}/attachments?pageSize=5000&page=1`);
+  const more = await Promise.all(
+    Array.from({ length: (first.totalPages ?? 1) - 1 }, (_, i) => smartsheet(`/sheets/${sheetId}/attachments?pageSize=5000&page=${i + 2}`))
+  );
+  return [first, ...more]
+    .flatMap((page) => (page.data ?? []) as { id: number; name: string; attachmentType: string; parentType: string; parentId: number }[])
+    .filter((a) => a.parentType === "ROW" && a.attachmentType === "FILE" && GTP_NAME.test(a.name))
+    .map((a) => ({ id: String(a.id), name: a.name, rowId: a.parentId }));
+}
+
+/** A fresh download link for one attachment of the Sales Enquiry sheet. It expires in minutes. */
+export async function attachmentUrl(id: string): Promise<string | undefined> {
+  return (await smartsheet(`/sheets/${process.env.SMARTSHEET_SHEET_ID}/attachments/${id}`)).url;
+}

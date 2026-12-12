@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { fetchAllRecords, SmartsheetRecord } from "@/lib/smartsheet";
+import { fetchGtpAttachments } from "@/lib/auto-gtp/sources";
 
 /** Every docket with its files and the latest step of its review flow. */
 async function allRecords() {
-  const [records, steps, runs, drafts] = await Promise.all([
+  const [records, steps, runs, drafts, gtps] = await Promise.all([
     prisma.docketRecord.findMany({
       orderBy: { docketNumber: "asc" },
       include: { attachments: { select: { id: true, name: true, url: true } } },
@@ -28,11 +29,19 @@ async function allRecords() {
     prisma.autoGtpRun
       .findMany({ where: { status: "done" }, distinct: ["recordId"], select: { recordId: true } })
       .catch(() => []),
+    prisma.smartsheetGtp.findMany({ orderBy: { name: "asc" } }).catch(() => []),
   ]);
+  const realGtps = new Map<string, { id: string; name: string }[]>();
+  for (const { docketNumber, id, name } of gtps) realGtps.set(docketNumber, [...(realGtps.get(docketNumber) ?? []), { id, name }]);
   const hasDraft = new Set(drafts.map((d) => d.recordId));
   const latestRun = new Map(runs.map(({ recordId, ...run }) => [recordId, { ...run, hasDraft: hasDraft.has(recordId) }]));
   const latest = new Map(steps.map(({ recordId, ...step }) => [recordId, step]));
-  return records.map((r) => ({ ...r, review: latest.get(r.id) ?? null, autoGtp: latestRun.get(r.id) ?? null }));
+  return records.map((r) => ({
+    ...r,
+    review: latest.get(r.id) ?? null,
+    autoGtp: latestRun.get(r.id) ?? null,
+    realGtps: realGtps.get(r.docketNumber ?? "") ?? [],
+  }));
 }
 
 export async function GET() {
@@ -88,7 +97,11 @@ export async function PATCH(request: Request) {
 export async function POST() {
   console.log("[API] POST /api/records called (sync)");
   try {
-    const smartsheetRecords = await fetchAllRecords();
+    // The attachment list is read alongside the sheet. Its failure must not stop the docket sync.
+    const [smartsheetRecords, gtpFiles] = await Promise.all([
+      fetchAllRecords(),
+      fetchGtpAttachments().catch((error) => { console.error("[API] GTP attachments not read:", error); return null; }),
+    ]);
     console.log("[API] Fetched", smartsheetRecords.length, "records from Smartsheet");
 
     if (smartsheetRecords.length === 0) {
@@ -117,7 +130,7 @@ export async function POST() {
           toUpdate.push({ id: existing.id, data: { utility: sr.utility, partyName: sr.partyName, projectRefNo: sr.projectRefNo, enquiryTenderNo: sr.enquiryTenderNo } });
         }
       } else {
-        toCreate.push(sr);
+        toCreate.push({ docketNumber: sr.docketNumber, utility: sr.utility, partyName: sr.partyName, projectRefNo: sr.projectRefNo, enquiryTenderNo: sr.enquiryTenderNo });
       }
     }
 
@@ -139,13 +152,31 @@ export async function POST() {
       );
     }
 
+    // 5. Replace the list of GTP files found in Smartsheet (shown beside the generated GTP for comparing).
+    let warning: string | undefined;
+    if (gtpFiles) {
+      const docketOfRow = new Map(smartsheetRecords.map((sr) => [sr.rowId, sr.docketNumber]));
+      const data = gtpFiles.flatMap(({ id, name, rowId }) => {
+        const docketNumber = docketOfRow.get(rowId);
+        return docketNumber ? [{ id, name, docketNumber }] : [];
+      });
+      await prisma
+        .$transaction([prisma.smartsheetGtp.deleteMany(), prisma.smartsheetGtp.createMany({ data, skipDuplicates: true })])
+        .catch((error) => {
+          console.error("[API] Smartsheet GTP list not saved:", error);
+          warning = "Dockets synced, but the Smartsheet GTP list was not saved. Apply the add_smartsheet_gtp migration.";
+        });
+    } else {
+      warning = "Dockets synced, but the Smartsheet attachments could not be read.";
+    }
+
     const syncedCount = toCreate.length + toUpdate.length;
     console.log("[API] Synced:", syncedCount, "records (created:", toCreate.length, "updated:", toUpdate.length, ")");
 
     const records = await allRecords();
     console.log("[API] Returning", records.length, "records from DB after sync");
 
-    return NextResponse.json({ records, syncedCount });
+    return NextResponse.json({ records, syncedCount, warning });
   } catch (error) {
     console.error("[API] POST /api/records error:", error);
     return NextResponse.json(

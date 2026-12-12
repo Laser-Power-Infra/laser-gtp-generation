@@ -72,6 +72,15 @@ model GtpMail {
   @@index([recordId, createdAt])
 }
 // One row per click on AUTO GTP. The latest finished row of a record is its draft.
+// GTP-named files attached to Sales Enquiry rows in Smartsheet. Rewritten by every sync.
+model SmartsheetGtp {
+  id           String @id // Smartsheet attachment id
+  docketNumber String
+  name         String
+
+  @@index([docketNumber])
+}
+
 model AutoGtpRun {
   id         String    @id @default(cuid())
   recordId   String

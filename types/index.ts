@@ -48,6 +48,8 @@ export interface DocketRecord {
   childItems?: ChildItem[];
   review?: ReviewStep | null;
   autoGtp?: AutoGtpSummary | null;
+  /** GTP-named files attached to the docket's Smartsheet row, as of the last sync. */
+  realGtps?: { id: string; name: string }[];
 }
 
 export type SortDirection = "asc" | "desc" | null;

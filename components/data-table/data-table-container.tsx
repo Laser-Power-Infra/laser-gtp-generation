@@ -18,24 +18,25 @@ import { SearchX, Loader2, TriangleAlert } from "lucide-react";
 export const COLUMNS: Array<{
   key: string; label: string; filterType: "text" | null; sortable: boolean; width?: number;
 }> = [
-  { key: "docketNumber", label: "Docket Number", filterType: "text" as const, sortable: true, width: 165 },
-  { key: "utility", label: "Utility", filterType: null, sortable: true, width: 120 },
-  { key: "partyName", label: "Party Name", filterType: "text" as const, sortable: true, width: 145 },
+  { key: "docketNumber", label: "Docket Number", filterType: "text" as const, sortable: true, width: 150 },
+  { key: "utility", label: "Utility", filterType: null, sortable: true, width: 110 },
+  { key: "partyName", label: "Party Name", filterType: "text" as const, sortable: true, width: 130 },
   { key: "projectRefNo", label: "Project Ref No", filterType: "text" as const, sortable: true, width: 115 },
-  { key: "enquiryTenderNo", label: "Enquiry/Tender No", filterType: "text" as const, sortable: true, width: 140 },
-  { key: "loiNo", label: "Reference No/LOI No/PO No", filterType: "text" as const, sortable: true, width: 130 },
-  { key: "project", label: "Project", filterType: "text" as const, sortable: true, width: 120 },
-  { key: "excelFiles", label: "Excel Files", filterType: null, sortable: true, width: 150 },
-  { key: "autoGtp", label: "AUTO GTP", filterType: null, sortable: true, width: 160 },
+  { key: "enquiryTenderNo", label: "Enquiry/Tender No", filterType: "text" as const, sortable: true, width: 135 },
+  { key: "loiNo", label: "Reference No/LOI No/PO No", filterType: "text" as const, sortable: true, width: 120 },
+  { key: "project", label: "Project", filterType: "text" as const, sortable: true, width: 115 },
+  { key: "excelFiles", label: "Excel Files", filterType: null, sortable: true, width: 135 },
+  { key: "autoGtp", label: "AUTO GTP", filterType: null, sortable: true, width: 150 },
+  { key: "realGtps", label: "Real GTP", filterType: null, sortable: true, width: 105 },
   { key: "orientation", label: "Orientation", filterType: null, sortable: true, width: 135 },
   { key: "showTitleBlock", label: "Title Block", filterType: null, sortable: true, width: 115 },
   // Wide enough for the format picker, "Generating..." and the version label.
-  { key: "docxStatus", label: "Generate GTP", filterType: null, sortable: true, width: 225 },
-  { key: "review", label: "Review", filterType: null, sortable: true, width: 165 },
+  { key: "docxStatus", label: "Generate GTP", filterType: null, sortable: true, width: 215 },
+  { key: "review", label: "Review", filterType: null, sortable: true, width: 155 },
 ];
 
 // Below this the table scrolls sideways instead of squeezing the columns.
-// The defaults add up to 1885px so the whole table fits a 1920px screen without scrolling.
+// The defaults add up to 1886px so the whole table fits a 1920px screen without scrolling.
 const TABLE_MIN_WIDTH = COLUMNS.reduce((sum, col) => sum + (col.width ?? 120), 0);
 
 export const CHILD_COLUMNS = [
@@ -57,6 +58,7 @@ export function columnValue(record: DocketRecord, key: string, orientations: Ori
   switch (key) {
     case "excelFiles": return record.excelFiles.length > 0 ? "Has files" : "No files";
     case "autoGtp": return AUTO_LABEL[record.autoGtp?.status ?? "none"];
+    case "realGtps": return record.realGtps?.length ? "Has GTP" : "No GTP";
     case "orientation": return orientations[record.id] === "landscape" ? "Landscape" : "Portrait";
     case "showTitleBlock": return TITLE_BLOCK_LABEL[record.titleBlockMode ?? "standard"];
     case "docxStatus": return record.generationVersion > 0 ? "Generated" : "Not generated";
@@ -79,6 +81,7 @@ export function matchesFilters(record: DocketRecord, filters: FiltersState, orie
 /** Counts sort as numbers (file count, version, review stage); everything else as text. */
 function sortValue(record: DocketRecord, key: string, orientations: Orientations): string | number {
   if (key === "excelFiles") return record.excelFiles.length;
+  if (key === "realGtps") return record.realGtps?.length ?? 0;
   if (key === "docxStatus") return record.generationVersion;
   if (key === "review") {
     return record.review ? (REVIEW_ORDER.indexOf(record.review.stage) + 1) * 100000 + record.review.version : 0;
