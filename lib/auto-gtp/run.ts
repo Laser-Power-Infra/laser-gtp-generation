@@ -5,7 +5,7 @@ import {
   pickSpecRow, rowsWithCode, type SourceFile,
 } from "./sources";
 import { fileToPages, classifyFiles, extractFromFile, type TenderFile, type Extraction, type Meter } from "./tender";
-import { buildItem, isVerified, countValues, type GtpItem, type Requirement, type ClientFormatRow } from "./draft";
+import { buildItem, isVerified, sameArmourValue, countValues, type GtpItem, type Requirement, type ClientFormatRow } from "./draft";
 
 export interface DraftResult {
   items: GtpItem[];
@@ -72,7 +72,10 @@ export function tenderFor(index: number, extractions: Extracted[]) {
       if (!isVerified(req, file.pages)) { dropped.push(req); continue; }
       const amendment = file.kind === "AMENDMENT";
       const earlier = requirements.get(req.param);
-      if (!amendment && (disputed.has(req.param) || (earlier && earlier.value !== req.value))) {
+      // Rule A5: the same value in other words is no conflict (armour size); the GTP schedule's wording is kept.
+      const same = !!earlier && (earlier.value === req.value || (req.param === "armour_size" && sameArmourValue(earlier.value, req.value)));
+      if (!amendment && !disputed.has(req.param) && same && earlier!.inGtpTable && !req.inGtpTable) continue;
+      if (!amendment && (disputed.has(req.param) || (earlier && !same))) {
         // Spec v1.1 §6: when two documents disagree, neither is used; both are listed for the tech team.
         if (earlier) conflicts.push(`Tender documents disagree on ${req.param}: "${earlier.value}" (${earlier.file} p.${earlier.page}) vs "${req.value}" (${file.name} p.${req.page})`);
         requirements.delete(req.param);

@@ -36,6 +36,8 @@ export interface Requirement {
   clause: string;
   quote: string;
   file: string;
+  /** True when the value sits in the party's GTP schedule / table, not in running text. Its wording wins (rule A5). */
+  inGtpTable?: boolean;
 }
 
 export interface ClientFormatRow { sl: string; particulars: string; unit: string; param: string }
@@ -103,13 +105,17 @@ export const PARAM_GUIDE = [...new Map([...CABLE_PARAMS, ...CONDUCTOR_PARAMS].ma
   .join("\n");
 
 // Spec v1.1 §4: the only parameters whose guaranteed value may be taken from the tender itself.
-const TENDER_SOURCED = new Set(["standard", "core_id", "marking", "drum_length"]);
+// Armour rows (rule A, 18 Dec 2026): the party's own value is copied as written, "(Min.)" and all.
+// No IS tolerance is added to it, and Specification Master / ERP are not used for these two rows.
+const TENDER_SOURCED = new Set(["standard", "core_id", "marking", "drum_length", "armour", "armour_size"]);
 
 const MISSING_REASON: Record<string, string> = {
   current_rating: "Laser current-rating table not available yet",
   sc_rating: "Short-circuit constants not available yet",
   od: "Needs the IS thickness tables",
   bend_radius: "Needs overall diameter",
+  armour: "Not stated in the tender documents read (rule A: no Specification Master / ERP fallback)",
+  armour_size: "Not stated in the tender documents read. IS 3975 / IS 7098-2 Table 6 needs the calculated diameter under armour (not built yet)",
   core_id: "Not stated in the tender documents read",
   marking: "Not stated in the tender documents read",
 };
@@ -130,6 +136,22 @@ export function isVerified(req: Requirement, pages: string[]): boolean {
   // Whole numbers only: "200" is not in "2000 m" and "1.5" is not in "11.5". A tolerance ("± 5 %") is not the value.
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, (ch) => `\\${ch}`);
   return new RegExp(`(?<!\\d[.,]?|±\\s?|\\+\\/-\\s?)${escaped}(?!\\d|[.,]\\d)`).test(quote);
+}
+
+/** Min / Max qualifier written after a value: "4.0x0.8 (Min.)" -> "min". */
+const qualifier = (v: string) => v.match(/\(\s*(min|max)\.?\s*\)/i)?.[1].toLowerCase() ?? "";
+
+/**
+ * Rule A5: the same value in different words is not a conflict. Used for the armour size only:
+ * "4.0x0.8 (Min.)" and "4 x 0.8 mm" are the same strip. A different number, or "(Min.)" against "(Max.)", is a real difference.
+ */
+export function sameArmourValue(a: string, b: string): boolean {
+  if (norm(a) === norm(b)) return true;
+  const numbers = (v: string) => (v.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  const na = numbers(a), nb = numbers(b);
+  if (na.length === 0 || na.length !== nb.length || na.some((n, i) => n !== nb[i])) return false;
+  const qa = qualifier(a), qb = qualifier(b);
+  return !qa || !qb || qa === qb;
 }
 
 // ---------- values ----------
@@ -225,8 +247,6 @@ function fill(key: string, d: ItemData, now: number): Fill | undefined {
       return fromSpec("FILLER");
     case "inner_sheath":
       return fromSpec("Inner Sheath");
-    case "armour":
-      return fromSpec("Armouring") ?? fromErp(erp.armouring || family.armour);
     case "outer_sheath":
       return fromSpec("Outer Sheath");
     case "stranding":

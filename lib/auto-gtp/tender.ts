@@ -122,6 +122,7 @@ const extraction = z.object({
       page: z.number().describe("Page number as given in the <page n> tag"),
       clause: z.string().describe("Clause or table number if the page states one, else empty"),
       quote: z.string().describe("A short passage copied character for character from that one page, containing the value"),
+      in_gtp_table: z.boolean().describe("True when the value is in the bidder's GTP schedule / table (rows of particulars with a required value), false when it is only in running text"),
     })),
   })),
   client_format_rows: z.array(z.object({
@@ -154,6 +155,7 @@ Rules for every requirement:
 - "value" is copied character for character from inside the quote. Keep units and symbols as written. Do not translate, round or reformat.
 - "param" is one key from the parameter list. Skip requirements that fit no key.
 - Report a requirement once, for the docket item it applies to; use item_index -1 only when it clearly applies to all items.
+- Keep words that qualify a value inside "value", for example "4.0x0.8 (Min.)" or "(Max.)". Never drop them and never add a tolerance.
 - If you are not sure, leave it out. A missing requirement is fine; a wrong one is not.
 
 Parameter list (key: meaning):
@@ -168,7 +170,7 @@ ${isFormat
 
   return {
     requirements: result.items.flatMap((item) =>
-      item.requirements.map((r) => ({ ...r, file: file.name, itemIndex: item.item_index }))
+      item.requirements.map(({ in_gtp_table, ...r }) => ({ ...r, inGtpTable: in_gtp_table, file: file.name, itemIndex: item.item_index }))
     ),
     format: isFormat && result.client_format_rows.length
       ? { rows: result.client_format_rows, itemIndexes: result.format_item_indexes }
